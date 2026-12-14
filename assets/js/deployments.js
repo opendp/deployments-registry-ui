@@ -59,6 +59,8 @@ export function initializeDeploymentsFeatures(filteredData) {
     }
   });
 
+  initializeEvidenceSourceLinks();
+
   // Create modal overlay for mobile
   createModalOverlay();
   initializeTierInfoCard();
@@ -93,6 +95,66 @@ export function initializeDeploymentsFeatures(filteredData) {
       }
     });
   })();
+}
+
+// Links like [citation](#linkedin_2020) point at an entry in administrative/evidence_sources.
+function getEvidenceSourceIdFromLink(link) {
+  try {
+    return decodeURIComponent(link.getAttribute('href').substring(1));
+  } catch {
+    return null;
+  }
+}
+
+function scrollToEvidenceSource(details, sourceId) {
+  const target = Array.from(details.querySelectorAll('.evidence-source'))
+    .find(el => el.dataset.evidenceSource === sourceId);
+  if (!target) {
+    console.warn(`[deployments.js] No evidence source found for link "#${sourceId}".`);
+    return;
+  }
+
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('highlight');
+  void target.offsetWidth; // restart the animation on repeated clicks
+  target.classList.add('highlight');
+}
+
+function initializeEvidenceSourceLinks() {
+  const details = document.getElementById('deployment-details');
+  if (!details) return;
+
+  // preventDefault keeps these links from overwriting the URL hash (the selected deployment's anchor)
+  details.addEventListener('click', function (event) {
+    const link = event.target.closest?.('a[href^="#"]');
+    if (!link) return;
+
+    event.preventDefault();
+    const sourceId = getEvidenceSourceIdFromLink(link);
+    if (sourceId) scrollToEvidenceSource(details, sourceId);
+  });
+
+  // In the table: open the deployment, then jump to the source. Capture + stopPropagation
+  // stops the row's own click handler from toggling the panel closed.
+  const table = document.getElementById('deployments-table');
+  if (!table) return;
+  table.addEventListener('click', function (event) {
+    const link = event.target.closest?.('a[href^="#"]');
+    const row = link?.closest('.deployment-row');
+    if (!link || !row) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const sourceId = getEvidenceSourceIdFromLink(link);
+    const rowIndex = parseInt(row.getAttribute('data-index'), 10);
+    if (!sourceId || Number.isNaN(rowIndex)) return;
+
+    if (!row.classList.contains('selected')) {
+      selectDeploymentRow(rowIndex);
+    }
+    scrollToEvidenceSource(details, sourceId);
+  }, true);
 }
 
 function createModalOverlay() {
@@ -247,15 +309,89 @@ function initShortFields() {
   }
 }
 
+const EVIDENCE_SOURCES_PATH = '/deployment/administrative/evidence_sources';
+
+const HIDDEN_PATHS = new Set([
+  '/deployment/basic/name', // name and description are rendered in side-panel header
+  '/deployment/basic/description',
+  '/deployment/administrative/status',
+  '/deployment/administrative/tier',
+]);
+
+function escapeHTML(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function safeUrl(url) {
+  return /^https?:\/\//i.test(String(url)) ? String(url) : null;
+}
+
+function citationToHTML(citation) {
+  if (!citation || typeof citation !== 'object') return '';
+
+  const url = safeUrl(citation.url);
+  const title = citation.title ? escapeHTML(citation.title) : '';
+  const titleHTML = url
+    ? `<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${title || escapeHTML(url)}</a>`
+    : title;
+
+  const venue = ['journal', 'booktitle', 'howpublished', 'organization', 'institution', 'publisher', 'school']
+    .map(field => citation[field])
+    .filter(Boolean)
+    .map(escapeHTML);
+  const date = [citation.month, citation.year].filter(Boolean).map(escapeHTML).join(' ');
+  const doi = citation.doi
+    ? `<a href="https://doi.org/${encodeURI(String(citation.doi))}" target="_blank" rel="noopener noreferrer">doi:${escapeHTML(citation.doi)}</a>`
+    : '';
+
+  const parts = [
+    citation.author ? escapeHTML(citation.author) : '',
+    titleHTML,
+    ...venue.map(v => `<em>${v}</em>`),
+    citation.pages ? `pp. ${escapeHTML(citation.pages)}` : '',
+    date,
+    doi,
+    citation.note ? escapeHTML(citation.note) : '',
+  ].filter(Boolean);
+
+  return parts.join('. ');
+}
+
+function evidenceSourcesToHTML(evidenceSources) {
+  const entries = Object.entries(evidenceSources || {})
+    .filter(([, source]) => source && typeof source === 'object')
+    .map(([sourceId, source]) => {
+      const sourceType = source.evidence_source_type
+        ? `<div class="evidence-source-type">${escapeHTML(source.evidence_source_type)}</div>`
+        : '';
+      const citation = citationToHTML(source.citation);
+      const comment = source.comment
+        ? `<div class="evidence-source-comment">${marked.parse(String(source.comment))}</div>`
+        : '';
+      return `
+        <div class="evidence-source" id="${escapeHTML(sourceId)}" data-evidence-source="${escapeHTML(sourceId)}">
+          ${sourceType}
+          ${citation ? `<div class="evidence-source-citation">${citation}</div>` : ''}
+          ${comment}
+        </div>`;
+    });
+
+  return entries.join('');
+}
+
 function objectToHTML(deploymentObject, currentPath = '/deployment') {
   if (!deploymentObject || typeof deploymentObject !== 'object') return '';
   let html = [];
   for (let [key, value] of Object.entries(deploymentObject)) {
     const path = joinPath(currentPath, key);
 
-    if (path === '/deployment/product/name'
-      || path === '/deployment/product/description') {
-      continue; // These are all rendered in side-panel header
+    if (HIDDEN_PATHS.has(path)) {
+      continue;
     }
 
     if (value === null || value === undefined || value === '') continue;
@@ -283,12 +419,29 @@ function objectToHTML(deploymentObject, currentPath = '/deployment') {
 
     // If value is plain object
     if (typeof value === 'object' && !Array.isArray(value)) {
-      const inner = objectToHTML(value, path);
+      const inner = path === EVIDENCE_SOURCES_PATH
+        ? evidenceSourcesToHTML(value)
+        : objectToHTML(value, path);
       if (!inner) continue;
       html.push(`
           <div class="deployment-section-block object-field">
             <div class="deployment-section-header" style="text-transform: capitalize;">${label}</div>
             ${inner}
+          </div>`
+      );
+      continue;
+    }
+
+    // Arrays of objects (e.g. data_curators)
+    if (Array.isArray(value) && value.some(item => item && typeof item === 'object')) {
+      const items = value.map(item => (item && typeof item === 'object')
+        ? `<div class="array-item">${objectToHTML(item, path)}</div>`
+        : `<div class="array-item">${marked.parse(String(item))}</div>`
+      ).join('');
+      html.push(`
+          <div class="deployment-section-block object-field">
+            <div class="deployment-section-header" style="text-transform: capitalize;">${label}</div>
+            ${items}
           </div>`
       );
       continue;
@@ -326,7 +479,7 @@ function objectToHTML(deploymentObject, currentPath = '/deployment') {
 
 function generateDeploymentDetailsHTML(deployment, fileName) {
   const data_repo_base_url = window.siteConfig.dataRepoBaseUrl;
-  const { name, description } = deployment.product;
+  const { name, description } = deployment.basic;
 
   let deploymentHeader = `
       <div class="deployment-header-container">
