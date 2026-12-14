@@ -36,6 +36,13 @@ function parseInlineMarkdown(text, wrapperClass = '', truncate = false, startInd
     return `<span class="inline-markdown ${wrapperClass}">${displayText}</span>`;
 }
 
+function getCuratorNames(curators) {
+    if (curators == null) return [];
+    return (Array.isArray(curators) ? curators : [curators])
+        .map(c => (c && typeof c === 'object') ? c.data_curator_name : c)
+        .filter(Boolean);
+}
+
 // columnsConfig.js
 const DESCRIPTION_CHAR_LIMIT = 100;
 
@@ -59,34 +66,21 @@ export function getColumnsConfig(deploymentsData) {
     const productSet = new Set();
     const curatorSet = new Set();
     const privacyUnitSet = new Set();
-    const AccountingTagsSet = new Set();
     const ImplementationTagsSet = new Set();
 
     deploymentsData.forEach(dep => {
-        const { tier } = dep;
         // Safe extraction with defaults so missing keys don't create sparse/shift issues.
         const deployment = dep?.deployment || {};
-        const data_product_type = deployment.product.data_product_type ?? '';
-        const data_curators = deployment.product.data_curators ?? null; // may be array or string; null if absent
+        const tier = deployment.administrative?.tier;
+        const data_product_type = deployment.basic?.data_product_type ?? '';
+        const data_curators = getCuratorNames(deployment.basic?.data_curators);
         const privacy_unit = deployment.privacy_loss?.privacy_unit ?? '';
-        const accounting = deployment.accounting || {};
         const implementation = deployment.implementation || {};
 
         if (tier) tierSet.add(tier);
         if (data_product_type) productSet.add(data_product_type);
-        if (data_curators) {
-            if (Array.isArray(data_curators)) {
-                data_curators.forEach(curator => curatorSet.add(curator));
-            } else {
-                curatorSet.add(data_curators);
-            }
-        }
+        data_curators.forEach(curator => curatorSet.add(curator));
         if (privacy_unit) privacyUnitSet.add(privacy_unit);
-        if (Object.keys(accounting).length > 0) {
-            Object.keys(accounting).forEach(key => {
-                AccountingTagsSet.add(key);
-            });
-        }
         if (Object.keys(implementation).length > 0) {
             Object.keys(implementation).forEach(key => {
                 ImplementationTagsSet.add(key);
@@ -101,7 +95,7 @@ export function getColumnsConfig(deploymentsData) {
         options: Array.from(tierSet).map(tier => ({
             label: Number(tier),
             value: function (rowData) {
-                return rowData['tier'] === tier;
+                return rowData?.deployment?.administrative?.tier === tier;
             }
         }))
     };
@@ -113,7 +107,7 @@ export function getColumnsConfig(deploymentsData) {
         options: Array.from(productSet).map(product => ({
             label: product,
             value: function (rowData) {
-                return rowData?.deployment?.product?.data_product_type === product;
+                return rowData?.deployment?.basic?.data_product_type === product;
             }
         }))
     };
@@ -125,13 +119,7 @@ export function getColumnsConfig(deploymentsData) {
         options: Array.from(curatorSet).map(curator => ({
             label: curator,
             value: function (rowData) {
-                const curators = rowData?.deployment?.product.data_curators;
-                if (Array.isArray(curators)) {
-                    return curators.includes(curator);
-                } else if (typeof curators === 'string') {
-                    return curators === curator;
-                }
-                return false;
+                return getCuratorNames(rowData?.deployment?.basic?.data_curators).includes(curator);
             }
         }))
     };
@@ -156,18 +144,6 @@ export function getColumnsConfig(deploymentsData) {
             && value.trim().length > 0
             && value !== "No information provided")
     }
-
-    const AccountingSearchPaneConfig = {
-        className: 'accounting-filter',
-        header: 'Accounting',
-        options: Array.from(AccountingTagsSet).map(accountingTag => ({
-            label: getTagName(accountingTag),
-            value: function (rowData) {
-                const tagValue = rowData?.deployment?.accounting?.[accountingTag];
-                return showTag(tagValue);
-            }
-        }))
-    };
 
     const ImplementationSearchPaneConfig = {
         className: 'implementation-filter',
@@ -199,7 +175,7 @@ export function getColumnsConfig(deploymentsData) {
         // TIER
         {
             column: {
-                data: 'tier',
+                data: 'deployment.administrative.tier',
                 className: 'tier-column',
                 title: 'Tier',
                 render: (data, type) => {
@@ -244,10 +220,11 @@ export function getColumnsConfig(deploymentsData) {
                 className: 'product-column',
                 title: 'Product',
                 render: (_, __, row) => {
-                    const { name, data_curators } = row.deployment.product;
+                    const { name, data_curators } = row.deployment.basic;
+                    const curatorNames = getCuratorNames(data_curators).join(', ');
                     return (`
                         <div class="deployment-name" style="color: #181818; font-weight: 500; margin-bottom: 4px">${parseInlineMarkdown(name)}</div>
-                        <div>by ${parseInlineMarkdown(data_curators, 'curators-list')}</div>
+                        <div>by ${parseInlineMarkdown(curatorNames, 'curators-list')}</div>
                     `);
                 },
             },
@@ -262,11 +239,11 @@ export function getColumnsConfig(deploymentsData) {
         // DESCRIPTION
         {
             column: {
-                data: 'deployment.description',
+                data: 'deployment.basic.description',
                 className: 'product-description',
                 title: 'Description',
                 render: (_, type, row, meta) => {
-                    const description = row?.deployment?.product?.description || '';
+                    const description = row?.deployment?.basic?.description || '';
                     if (!description) return '';
 
                     // For sorting, return the full description text
@@ -320,7 +297,7 @@ export function getColumnsConfig(deploymentsData) {
         // YEAR
         {
             column: {
-                data: 'deployment.product.publication_date',
+                data: 'deployment.basic.publication_date',
                 className: 'year-column',
                 title: 'Year',
                 render: (data, type) => {
@@ -343,10 +320,10 @@ export function getColumnsConfig(deploymentsData) {
             column: {
                 data: null,
                 className: 'flavour-column',
-                title: 'Flavor Name',
+                title: 'Variant Name',
                 render: (_, __, row) => {
-                    const flavorName = row?.deployment?.dp_flavor?.name || '';
-                    return parseInlineMarkdown(flavorName);
+                    const variantName = row?.deployment?.dp_variant?.variant_name || '';
+                    return parseInlineMarkdown(variantName);
                 },
             },
             searchPane: true
@@ -410,34 +387,11 @@ export function getColumnsConfig(deploymentsData) {
                 className: 'model-column',
                 title: 'Model',
                 render: (_, __, row) => {
-                    const modelName = row?.deployment?.model?.model_name || '';
+                    const modelName = row?.deployment?.deployment_model?.model_name || '';
                     return parseInlineMarkdown(modelName);
                 },
             },
             searchPane: true
-        },
-        // ACCOUNTING
-        {
-            column: {
-                data: null,
-                className: 'accounting-column',
-                title: 'Accounting',
-                render: (_, __, row) => {
-                    const accounting = row?.deployment?.accounting || {};
-
-                    const accountingCell = document.createElement('div');
-                    accountingCell.classList.add('accounting-cell');
-
-                    appendTags(accountingCell, accounting);
-
-                    return accountingCell.outerHTML;
-                },
-            },
-            searchPane: {
-                show: true,
-                config: AccountingSearchPaneConfig,
-            },
-            columnDef: { orderable: false },
         },
         // IMPLEMENTATION
         {

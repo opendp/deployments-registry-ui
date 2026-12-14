@@ -51,9 +51,9 @@ def test_ui(page: Page):
 
     tsv_content = tsv_download_info.value.path().read_text(encoding='utf-8')
     # header row:
-    assert "product.name\tproduct.data_curators" in tsv_content
+    assert "basic.name\tbasic.data_curators.0.data_curator_name" in tsv_content
     # dotted keys (verifies flatten() produces dot-separated paths):
-    assert "product.name" in tsv_content
+    assert "basic.name" in tsv_content
     # body row:
     assert "Assistive AI\tMicrosoft" in tsv_content
 

@@ -32,7 +32,7 @@ This registry is a collaborative resource for information about real-world diffe
     var publishedStatuses = {{ site.published_statuses | jsonify }};
     // Shared predicate for status filtering across table, visualizations, and TSV
     window.isPublishedDeployment = function(deployment) {
-        return publishedStatuses.includes(deployment.status);
+        return publishedStatuses.includes(deployment.deployment?.administrative?.status);
     };
     // Filter to only published deployments for visualizations and TSV download
     var deployments = Object.fromEntries(
